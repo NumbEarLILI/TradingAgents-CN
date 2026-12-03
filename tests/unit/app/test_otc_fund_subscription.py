@@ -200,6 +200,48 @@ async def test_service_research_method_is_not_shadowed_by_provider():
     assert result["execution"]["live_trading"] is False
 
 
+@pytest.mark.asyncio
+async def test_research_for_the_page_includes_analysis_and_redeem_estimate_without_ordering():
+    """网页查询要同时给出研究和申购/赎回估算，并且不能改模拟账户。"""
+    moment = datetime(2026, 12, 2, 10, 0, tzinfo=SHANGHAI)
+    broker = _paper(_quote(), moment, cash=1_000_000)
+    from app.services.otc_fund.service import OtcFundService
+
+    service = OtcFundService(
+        broker=broker,
+        research=broker.research,
+        config=OtcFundConfig(),
+        now_provider=_clock(moment),
+    )
+    result = await service.research("000001", amount=1000, shares=100)
+
+    assert result["order_placed"] is False
+    assert result["estimate"]["fee"] == 14.78
+    assert result["estimate"]["estimated_shares"] == 936.52
+    assert result["estimate"]["application_date"] == "2026-12-02"
+    assert result["estimate"]["confirm_date"] == "2026-12-03"
+    assert "华夏成长混合" in result["report"]
+    assert "1.052" in result["report"]
+    assert "936.52" in result["report"]
+    assert "2026-12-02" in result["report"]
+    assert "2026-12-03" in result["report"]
+    assert "不会提交" in result["report"]
+
+    redeem = result["redeem_estimate"]
+    assert redeem["shares"] == 100
+    assert redeem["nav"] == 1.052
+    assert redeem["fee"] == 0
+    assert redeem["gross_amount"] == 105.2
+    assert redeem["net_amount"] == 105.2
+    assert redeem["application_date"] == "2026-12-02"
+    assert redeem["confirm_date"] == "2026-12-03"
+    assert any("赎回费" in item for item in redeem["warnings"])
+
+    balances = await broker.ledger.get_balances("user-1")
+    assert balances["cash"] == 1_000_000
+    assert broker.ledger.orders == []
+
+
 def test_research_tool_estimates_without_ordering():
     provider = PayloadResearchProvider({"000001": json.loads(FIXTURE.read_text(encoding="utf-8"))})
     text = render_otc_fund_profile(
@@ -375,6 +417,60 @@ def test_live_qmt_actions_are_limited_to_admins():
     assert live_fund_access_allowed("paper", False) is True
     assert live_fund_access_allowed("qmt", False) is False
     assert live_fund_access_allowed("qmt", True) is True
+
+
+@pytest.mark.asyncio
+async def test_fund_lookup_route_returns_analysis_without_placing_an_order(monkeypatch):
+    """网页用的查询接口把金额和份额传给研究，不能改走申购或赎回。"""
+    calls = {"subscribe": 0, "redeem": 0}
+
+    class _Service:
+        async def research(self, code, amount=None, shares=None):
+            assert code == "000001"
+            assert amount == 1000
+            assert shares == 100
+            return {
+                "quote": {"code": code, "name": "华夏成长混合", "nav": 1.052},
+                "estimate": {
+                    "fee": 14.78,
+                    "estimated_shares": 936.52,
+                    "application_date": "2026-12-02",
+                    "confirm_date": "2026-12-03",
+                    "warnings": ["份额按最近公布的单位净值估算。"],
+                },
+                "redeem_estimate": {
+                    "shares": shares,
+                    "net_amount": 105.2,
+                    "warnings": ["行情没有给出赎回费率"],
+                },
+                "report": "000001 场外基金研究\n不会提交申购或赎回。",
+                "order_placed": False,
+            }
+
+        async def subscribe(self, *args, **kwargs):
+            del args, kwargs
+            calls["subscribe"] += 1
+
+        async def redeem(self, *args, **kwargs):
+            del args, kwargs
+            calls["redeem"] += 1
+
+    monkeypatch.setattr("app.routers.paper._build_otc_fund_service", lambda: _Service())
+    from app.routers.paper import get_otc_fund_quote
+
+    result = await get_otc_fund_quote(
+        "000001",
+        amount=1000,
+        shares=100,
+        current_user={"id": "user-1"},
+    )
+    assert result["success"] is True
+    assert result["data"]["order_placed"] is False
+    assert result["data"]["estimate"]["estimated_shares"] == 936.52
+    assert result["data"]["estimate"]["application_date"] == "2026-12-02"
+    assert result["data"]["redeem_estimate"]["net_amount"] == 105.2
+    assert "不会提交" in result["data"]["report"]
+    assert calls == {"subscribe": 0, "redeem": 0}
 
 
 def test_stock_position_query_excludes_otc_funds():

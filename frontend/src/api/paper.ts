@@ -101,8 +101,11 @@ export const paperApi = {
   async getQuote(code: string, market?: string) {
     return ApiClient.get<QuoteInfo>(`/api/paper/quote/${code}`, { market })
   },
-  async getOtcFund(code: string, amount?: number) {
-    return ApiClient.get<any>(`/api/paper/funds/${encodeURIComponent(code)}`, amount ? { amount } : {})
+  async getOtcFund(code: string, params?: { amount?: number; shares?: number }) {
+    const query: Record<string, number> = {}
+    if (params?.amount) query.amount = params.amount
+    if (params?.shares) query.shares = params.shares
+    return ApiClient.get<any>(`/api/paper/funds/${encodeURIComponent(code)}`, query)
   },
   async subscribeOtcFund(data: { code: string; amount: number; confirm_live?: boolean; analysis_id?: string }) {
     return ApiClient.post<any>('/api/paper/funds/subscribe', data, { showLoading: true })

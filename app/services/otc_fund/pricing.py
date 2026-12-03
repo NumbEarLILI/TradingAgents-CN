@@ -16,7 +16,7 @@ from typing import List, Optional, Sequence, Tuple
 
 from app.services.otc_fund.calendar import subscription_dates
 from app.services.otc_fund.errors import OtcFundError
-from app.services.otc_fund.models import FundQuote, SubscriptionEstimate
+from app.services.otc_fund.models import FundQuote, RedemptionEstimate, SubscriptionEstimate
 
 # (金额上限, 费率)。最后一档用 inf。这是通用股票型前端申购费，不是某只基金的合同。
 DEFAULT_FEE_TIERS: Tuple[Tuple[float, float], ...] = (
@@ -113,6 +113,39 @@ def estimate_subscription(
         estimated_shares=shares,
         min_purchase_amount=float(quote.min_purchase_amount or 0),
         purchase_status=quote.purchase_status,
+        application_date=application_date,
+        confirm_date=confirm_date,
+        warnings=warnings,
+    )
+
+
+def build_redemption_estimate(quote: FundQuote, shares: float, *, now: datetime) -> RedemptionEstimate:
+    """按最近净值估算赎回，不写账户、不提交委托。"""
+    if quote.nav is None or quote.nav <= 0:
+        raise OtcFundError(f"{quote.code} 缺少可用单位净值，不能估算赎回金额")
+    if quote.redeem_status == "paused":
+        raise OtcFundError(f"{quote.code} 当前不可赎回")
+
+    shares = round(float(shares), 2)
+    fee, net_amount, rate = estimate_redemption(shares, float(quote.nav), quote.redeem_fee_rate)
+    gross_amount = round(net_amount + fee, 2)
+    application_date, confirm_date = subscription_dates(now)
+    fee_source = "quote" if quote.redeem_fee_rate is not None else "assumed_zero"
+    warnings: List[str] = []
+    if quote.redeem_fee_rate is None:
+        warnings.append("行情没有给出赎回费率，估算到账金额未扣除赎回费，也没有按持有不满 7 天加收惩罚性赎回费。")
+    if not quote.nav_date or quote.nav_date != application_date:
+        warnings.append("赎回金额按最近公布的单位净值估算。确认净值通常在申请日收盘后才公布。")
+    return RedemptionEstimate(
+        code=quote.code,
+        shares=shares,
+        nav=float(quote.nav),
+        nav_date=quote.nav_date,
+        fee_rate=rate,
+        fee_rate_source=fee_source,
+        fee=fee,
+        gross_amount=gross_amount,
+        net_amount=net_amount,
         application_date=application_date,
         confirm_date=confirm_date,
         warnings=warnings,

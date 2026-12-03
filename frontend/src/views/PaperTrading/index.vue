@@ -8,6 +8,7 @@
       <div class="actions">
         <el-button :icon="Refresh" text size="small" @click="refreshAll">刷新</el-button>
         <el-button type="primary" :icon="Plus" @click="openOrderDialog">下市场单</el-button>
+        <el-button type="warning" plain @click="openFundDialog">申购场外基金</el-button>
         <el-button type="success" plain :icon="Setting" @click="() => openInitializeDialog()">初始化账户</el-button>
         <el-button type="danger" plain :icon="Delete" @click="confirmReset">重置账户</el-button>
       </div>
@@ -58,6 +59,13 @@
                   </el-descriptions-item>
                 </el-descriptions>
               </el-tab-pane>
+              <el-tab-pane label="场外基金" name="OTC_FUND">
+                <el-descriptions :column="1" border>
+                  <el-descriptions-item label="可用资金">¥{{ fmtAmount(account.cash?.CNY ?? (typeof account.cash === 'number' ? account.cash : 0)) }}</el-descriptions-item>
+                  <el-descriptions-item label="持仓市值">¥{{ fmtAmount(account.positions_value?.CNY ?? 0) }}</el-descriptions-item>
+                  <el-descriptions-item label="说明">按金额申购，份额按最新净值估算，确认日前不可赎回。默认记入模拟账户。</el-descriptions-item>
+                </el-descriptions>
+              </el-tab-pane>
             </el-tabs>
 
             <div style="margin-top: 12px; text-align: center; color: #909399; font-size: 12px">
@@ -87,14 +95,15 @@
             <el-table-column label="名称" width="100">
               <template #default="{ row }">{{ row.name || '-' }}</template>
             </el-table-column>
-            <el-table-column label="市场" width="70">
-              <template #default>
-                <el-tag type="success" size="small">🇨🇳 A股</el-tag>
+            <el-table-column label="市场" width="90">
+              <template #default="{ row }">
+                <el-tag v-if="row.market === 'OTC_FUND'" type="warning" size="small">场外基金</el-tag>
+                <el-tag v-else type="success" size="small">🇨🇳 A股</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="数量" width="80">
+            <el-table-column label="数量" width="100">
               <template #default="{ row }">
-                {{ row.quantity }}
+                {{ row.market === 'OTC_FUND' ? Number(row.quantity || 0).toFixed(2) : row.quantity }}
                 <span v-if="row.available_qty !== undefined && row.available_qty < row.quantity" style="color: #909399; font-size: 11px">
                   (可用{{ row.available_qty }})
                 </span>
@@ -117,7 +126,8 @@
               <template #default="{ row }">
                 <el-button size="small" type="primary" link @click="viewStockDetail(row.code)">详情</el-button>
                 <el-button size="small" type="success" link @click="goAnalysisWithCode(row.code)">分析</el-button>
-                <el-button size="small" type="danger" link @click="sellPosition(row)">卖出</el-button>
+                <el-button v-if="row.market === 'OTC_FUND'" size="small" type="danger" link @click="redeemFund(row)">赎回</el-button>
+                <el-button v-else size="small" type="danger" link @click="sellPosition(row)">卖出</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -138,8 +148,8 @@
             </el-table-column>
             <el-table-column label="方向" width="80">
               <template #default="{ row }">
-                <el-tag :type="row.side === 'buy' ? 'success' : 'danger'" size="small">
-                  {{ row.side === 'buy' ? '买入' : '卖出' }}
+                <el-tag :type="row.side === 'buy' || row.side === 'subscribe' ? 'success' : 'danger'" size="small">
+                  {{ orderSideLabel(row.side) }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -157,8 +167,8 @@
             <el-table-column prop="quantity" label="数量" width="100" />
             <el-table-column label="状态" width="100">
               <template #default="{ row }">
-                <el-tag :type="row.status === 'filled' ? 'success' : 'info'" size="small">
-                  {{ row.status === 'filled' ? '已成交' : row.status }}
+                <el-tag :type="row.status === 'filled' || row.status === 'confirmed' ? 'success' : 'info'" size="small">
+                  {{ orderStatusLabel(row.status) }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -240,6 +250,43 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="fundDialog" title="申购场外基金" width="520px">
+      <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 12px;">
+        按金额申购，不是按股数买入。默认记入模拟账户。实盘还要在服务器打开 OTC_FUND_LIVE_TRADING，并填写确认口令。
+      </el-alert>
+      <el-form label-width="100px">
+        <el-form-item label="基金代码">
+          <el-input v-model="fundForm.code" placeholder="例如 000001" @change="previewFund" />
+        </el-form-item>
+        <el-form-item label="申购金额">
+          <el-input-number v-model="fundForm.amount" :min="1" :precision="2" :step="100" @change="previewFund" />
+          <span style="margin-left: 8px">元</span>
+        </el-form-item>
+        <el-form-item label="实盘确认">
+          <el-checkbox v-model="fundForm.confirm_live">我确认这是一笔真实资金申购</el-checkbox>
+        </el-form-item>
+      </el-form>
+      <div v-loading="fundPreviewLoading">
+        <el-descriptions v-if="fundPreview?.quote" :column="1" border size="small">
+          <el-descriptions-item label="名称">{{ fundPreview.quote.name }}</el-descriptions-item>
+          <el-descriptions-item label="净值">{{ fundPreview.quote.nav }}（{{ fundPreview.quote.nav_date || '-' }}）</el-descriptions-item>
+          <el-descriptions-item label="申购状态">{{ fundPreview.quote.purchase_status_raw || fundPreview.quote.purchase_status }}</el-descriptions-item>
+          <el-descriptions-item v-if="fundPreview.estimate" label="估算份额">{{ Number(fundPreview.estimate.estimated_shares).toFixed(2) }}</el-descriptions-item>
+          <el-descriptions-item v-if="fundPreview.estimate" label="估算费用">{{ Number(fundPreview.estimate.fee).toFixed(2) }} 元</el-descriptions-item>
+          <el-descriptions-item v-if="fundPreview.estimate" label="确认日">{{ fundPreview.estimate.confirm_date }}</el-descriptions-item>
+          <el-descriptions-item label="执行">{{ fundPreview.execution?.broker === 'qmt' ? 'QMT' : '模拟' }}</el-descriptions-item>
+        </el-descriptions>
+        <div v-if="fundPreview?.estimate?.warnings?.length" style="margin-top: 8px; color: #909399; font-size: 12px;">
+          <div v-for="(warning, index) in fundPreview.estimate.warnings" :key="index">{{ warning }}</div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="fundDialog = false">取消</el-button>
+        <el-button @click="previewFund">重新估算</el-button>
+        <el-button type="primary" @click="submitFund">提交申购</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 初始化账户对话框 -->
     <el-dialog v-model="initializeDialog" title="初始化账户" width="500px" :close-on-click-modal="false">
       <el-alert type="info" :closable="false" style="margin-bottom: 16px;">
@@ -310,6 +357,10 @@ const initialCash = ref<{ CNY: number }>({
   CNY: 1000000
 })
 const activeMarketTab = ref<string>('CN')
+const fundDialog = ref(false)
+const fundPreviewLoading = ref(false)
+const fundPreview = ref<any | null>(null)
+const fundForm = ref({ code: '000001', amount: 1000, confirm_live: false })
 const useCustomPrice = ref(false)
 const currentPrice = ref<number | null>(null)
 const priceRange = ref<{ high: number; low: number } | null>(null)
@@ -340,6 +391,20 @@ const analysisLoading = ref(false)
 function fmtPrice(n: number | null | undefined) {
   if (n == null || Number.isNaN(n as any)) return '-'
   return Number(n).toFixed(2)
+}
+function orderSideLabel(side: string) {
+  if (side === 'buy') return '买入'
+  if (side === 'sell') return '卖出'
+  if (side === 'subscribe') return '申购'
+  if (side === 'redeem') return '赎回'
+  return side || '-'
+}
+function orderStatusLabel(status: string) {
+  if (status === 'filled') return '已成交'
+  if (status === 'confirmed') return '已确认'
+  if (status === 'pending_confirm') return '待确认'
+  if (status === 'accepted') return '已报'
+  return status || '-'
 }
 function fmtAmount(n: number | null | undefined) {
   // 🔥 修复：处理 NaN 和非数字值
@@ -455,7 +520,10 @@ async function fetchStockNames(items: any[]) {
   if (!items || items.length === 0) return
 
   // 获取所有唯一的股票代码
-  const codes = [...new Set(items.map(item => item.code).filter(Boolean))]
+  const codes = [...new Set(items
+    .filter(item => item.market !== 'OTC_FUND' && item.instrument_type !== 'otc_fund')
+    .map(item => item.code)
+    .filter(Boolean))]
 
   // 并行获取所有股票的名称
   await Promise.all(
@@ -465,7 +533,7 @@ async function fetchStockNames(items: any[]) {
         if (res.success && res.data && res.data.name) {
           // 更新所有包含该代码的项目
           items.forEach(item => {
-            if (item.code === code) {
+            if (item.code === code && item.market !== 'OTC_FUND' && item.instrument_type !== 'otc_fund') {
               item.name = res.data.name
             }
           })
@@ -487,6 +555,71 @@ function openOrderDialog() {
   // 如果已有代码，获取价格信息
   if (order.value.code && detectedMarket.value) {
     fetchPriceInfo()
+  }
+}
+
+function openFundDialog() {
+  fundDialog.value = true
+  fundPreview.value = null
+  previewFund()
+}
+
+async function previewFund() {
+  if (!fundForm.value.code || !fundForm.value.amount) return
+  fundPreviewLoading.value = true
+  try {
+    const res = await paperApi.getOtcFund(fundForm.value.code, Number(fundForm.value.amount))
+    if (res.success) fundPreview.value = res.data
+    else ElMessage.error(res.message || '基金查询失败')
+  } catch (e: any) {
+    fundPreview.value = null
+    ElMessage.error(e?.message || '基金查询失败')
+  } finally {
+    fundPreviewLoading.value = false
+  }
+}
+
+async function submitFund() {
+  try {
+    const res = await paperApi.subscribeOtcFund({
+      code: fundForm.value.code,
+      amount: Number(fundForm.value.amount),
+      confirm_live: fundForm.value.confirm_live,
+    })
+    if (res.success) {
+      ElMessage.success(res.data.order?.status === 'pending_confirm' ? '申购已受理，确认日前份额不可用' : '申购已提交')
+      fundDialog.value = false
+      activeMarketTab.value = 'OTC_FUND'
+      await refreshAll()
+    } else {
+      ElMessage.error(res.message || '申购失败')
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.message || '申购失败')
+  }
+}
+
+async function redeemFund(row: any) {
+  try {
+    const available = Number(row.available_qty ?? 0)
+    const { value } = await ElMessageBox.prompt(
+      `可赎回 ${available.toFixed(2)} 份。赎回后要到确认日才回款。`,
+      '赎回场外基金',
+      {
+        inputValue: available > 0 ? available.toFixed(2) : '',
+        inputPattern: /^\d+(\.\d{1,2})?$/,
+        inputErrorMessage: '请输入最多两位小数的份额',
+      }
+    )
+    const res = await paperApi.redeemOtcFund({ code: row.code, shares: Number(value) })
+    if (res.success) {
+      ElMessage.success('赎回已受理')
+      await refreshAll()
+    } else {
+      ElMessage.error(res.message || '赎回失败')
+    }
+  } catch (error: any) {
+    if (error !== 'cancel') ElMessage.error(error?.message || '赎回失败')
   }
 }
 

@@ -1196,7 +1196,11 @@ class PortfolioService:
         """丰富持仓数据（添加实时行情）"""
         code = position.get("code", "")
         market = position.get("market", "CN")
-        quantity = int(position.get("quantity", 0))
+        is_otc_fund = position.get("instrument_type") == "otc_fund" or market == "OTC_FUND"
+        if is_otc_fund:
+            quantity = float(position.get("quantity") or 0)
+        else:
+            quantity = int(position.get("quantity") or 0)
         
         # 获取成本价
         if source == "paper":
@@ -1217,7 +1221,19 @@ class PortfolioService:
         unrealized_pnl = None
         unrealized_pnl_pct = None
 
-        if include_market_data:
+        if include_market_data and is_otc_fund:
+            raw_nav = position.get("last_nav")
+            try:
+                current_price = float(raw_nav) if raw_nav is not None else None
+            except (TypeError, ValueError):
+                current_price = None
+            if current_price and current_price > 0:
+                market_value = round(current_price * quantity, 2)
+                cost_value = cost_price * quantity
+                if cost_value > 0:
+                    unrealized_pnl = round(market_value - cost_value, 2)
+                    unrealized_pnl_pct = round((unrealized_pnl / cost_value) * 100, 2)
+        elif include_market_data:
             current_price = await self._get_stock_price(code, market)
             if current_price and current_price > 0:
                 market_value = round(current_price * quantity, 2)
@@ -1228,12 +1244,17 @@ class PortfolioService:
 
         # 获取股票名称
         name = position.get("name")
-        if not name:
+        if not name and not is_otc_fund:
             name = await self._get_stock_name(code, market)
+        elif not name:
+            name = f"场外基金{code}"
 
-        # 🔥 获取行业信息：如果为空，尝试从数据库获取并更新
-        industry = position.get("industry")
-        if not industry or industry == "未知":
+        # 场外基金不回写股票行业。股票持仓仍按原逻辑补行业。
+        if is_otc_fund:
+            industry = position.get("fund_type") or "场外基金"
+        else:
+            industry = position.get("industry")
+        if not is_otc_fund and (not industry or industry == "未知"):
             logger.info(f"🔄 [丰富持仓] 持仓 {code} ({source}) 行业为空或'未知'，尝试获取...")
             industry = await self._get_stock_industry(code, market)
             logger.info(f"📊 [丰富持仓] 持仓 {code} 获取到的行业: {industry}")

@@ -484,7 +484,7 @@ class PositionResponse(BaseModel):
     name: Optional[str] = None
     market: str
     currency: str
-    quantity: int
+    quantity: float
     cost_price: float
     original_avg_cost: Optional[float] = None  # 原始买入均价（减仓不变，用于投资评估）
     original_cost_price: Optional[float] = None  # 原始成本价（不复权的实际成交价）

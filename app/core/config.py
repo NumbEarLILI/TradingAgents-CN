@@ -377,6 +377,15 @@ class Settings(BaseSettings):
     QMT_HISTORICAL_BATCH_SIZE: int = Field(default=100, ge=1, le=1000, description="QMT历史数据同步批量大小")
     QMT_FINANCIAL_BATCH_SIZE: int = Field(default=50, ge=1, le=500, description="QMT财务数据同步批量大小")
 
+    # ==================== 场外基金申购 ====================
+    OTC_FUND_BROKER: str = Field(default="paper", description="场外基金经纪适配器：paper 模拟，qmt 迅投实盘")
+    OTC_FUND_LIVE_TRADING: bool = Field(default=False, description="是否允许向券商提交场外基金实盘申购")
+    OTC_FUND_LIVE_CONFIRM: str = Field(default="", description="实盘确认口令，必须等于 I_UNDERSTAND_REAL_MONEY")
+    OTC_FUND_FEE_DISCOUNT: float = Field(default=1.0, ge=0, le=1, description="申购费率折扣，1 表示不打折")
+    QMT_ACCOUNT_ID: str = Field(default="", description="MiniQMT 已登录资金账号，不保存密码")
+    QMT_ACCOUNT_TYPE: str = Field(default="STOCK", description="MiniQMT 账号类型")
+    OTC_FUND_QMT_CODE_SUFFIX: str = Field(default=".OF", description="QMT 场外基金代码后缀")
+
     # 数据目录配置
     TRADINGAGENTS_DATA_DIR: str = Field(default="./data")
 

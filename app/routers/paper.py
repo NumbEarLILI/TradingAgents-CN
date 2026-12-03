@@ -191,10 +191,30 @@ def _calculate_commission(market: str, side: str, amount: float, rules: Dict[str
     return round(commission, 2)
 
 
+def _stock_position_filter(user_id: str, code: str) -> Dict[str, Any]:
+    """股票/ETF 持仓查询。同代码的场外基金持仓不能被当成股票仓。"""
+    return {
+        "user_id": user_id,
+        "code": code,
+        "instrument_type": {"$ne": "otc_fund"},
+    }
+
+
+def _is_otc_fund_position(position: Dict[str, Any]) -> bool:
+    return position.get("instrument_type") == "otc_fund" or position.get("market") == "OTC_FUND"
+
+
+def _position_quantity(position: Dict[str, Any]) -> float:
+    raw = position.get("quantity", 0) or 0
+    if _is_otc_fund_position(position):
+        return float(raw)
+    return int(raw)
+
+
 async def _get_available_quantity(user_id: str, code: str, market: str) -> int:
     """获取可用数量（考虑T+1限制）"""
     db = get_mongo_db()
-    pos = await db["paper_positions"].find_one({"user_id": user_id, "code": code})
+    pos = await db["paper_positions"].find_one(_stock_position_filter(user_id, code))
 
     if not pos:
         return 0
@@ -463,6 +483,7 @@ async def get_account(current_user: dict = Depends(get_current_user)):
     """获取或创建纸上账户，返回资金与持仓估值汇总（支持多市场）"""
     db = get_mongo_db()
     acc = await _get_or_create_account(current_user["id"])
+    await _settle_otc_fund_orders(current_user["id"])
 
     # 聚合持仓估值（按货币分类）
     positions = await db["paper_positions"].find({"user_id": current_user["id"]}).to_list(None)
@@ -479,12 +500,22 @@ async def get_account(current_user: dict = Depends(get_current_user)):
         name = p.get("name", "")  # 从数据库获取股票名称
         market = p.get("market", "CN")
         currency = p.get("currency", "CNY")
-        qty = int(p.get("quantity", 0))
+        qty = _position_quantity(p)
         avg_cost = float(p.get("avg_cost", 0.0))
         available_qty = p.get("available_qty", qty)
+        if not _is_otc_fund_position(p):
+            available_qty = int(available_qty or 0)
+        else:
+            available_qty = float(available_qty or 0)
 
-        # 获取最新价
-        last = await _get_last_price(code, market)
+        # 获取最新价。场外基金用最近一次申购记下的净值，不走股票行情。
+        if _is_otc_fund_position(p):
+            try:
+                last = float(p.get("last_nav")) if p.get("last_nav") is not None else None
+            except (TypeError, ValueError):
+                last = None
+        else:
+            last = await _get_last_price(code, market)
         mkt_value = round((last or 0.0) * qty, 2)
         positions_value_by_currency[currency] += mkt_value
 
@@ -492,6 +523,7 @@ async def get_account(current_user: dict = Depends(get_current_user)):
             "code": code,
             "name": name,  # 添加股票名称到响应
             "market": market,
+            "instrument_type": p.get("instrument_type"),
             "currency": currency,
             "quantity": qty,
             "available_qty": available_qty,
@@ -601,7 +633,7 @@ async def place_order(payload: PlaceOrderRequest, current_user: dict = Depends(g
     total_cost = notional + commission
 
     # 7. 获取持仓
-    pos = await db["paper_positions"].find_one({"user_id": current_user["id"], "code": normalized_code})
+    pos = await db["paper_positions"].find_one(_stock_position_filter(current_user["id"], normalized_code))
 
     now_iso = datetime.utcnow().isoformat()
     realized_pnl_delta = 0.0
@@ -754,6 +786,7 @@ async def place_order(payload: PlaceOrderRequest, current_user: dict = Depends(g
 async def list_positions(current_user: dict = Depends(get_current_user)):
     """获取持仓列表（支持多市场）"""
     db = get_mongo_db()
+    await _settle_otc_fund_orders(current_user["id"])
     items = await db["paper_positions"].find({"user_id": current_user["id"]}).to_list(None)
     enriched: List[Dict[str, Any]] = []
     for p in items:
@@ -761,16 +794,27 @@ async def list_positions(current_user: dict = Depends(get_current_user)):
         name = p.get("name", "")  # 从数据库获取股票名称
         market = p.get("market", "CN")
         currency = p.get("currency", "CNY")
-        qty = int(p.get("quantity", 0))
+        qty = _position_quantity(p)
         available_qty = p.get("available_qty", qty)
+        if not _is_otc_fund_position(p):
+            available_qty = int(available_qty or 0)
+        else:
+            available_qty = float(available_qty or 0)
         avg_cost = float(p.get("avg_cost", 0.0))
 
-        last = await _get_last_price(code, market)
+        if _is_otc_fund_position(p):
+            try:
+                last = float(p.get("last_nav")) if p.get("last_nav") is not None else None
+            except (TypeError, ValueError):
+                last = None
+        else:
+            last = await _get_last_price(code, market)
         mkt = round((last or 0.0) * qty, 2)
         enriched.append({
             "code": code,
             "name": name,  # 添加股票名称到响应
             "market": market,
+            "instrument_type": p.get("instrument_type"),
             "currency": currency,
             "quantity": qty,
             "available_qty": available_qty,
@@ -785,6 +829,7 @@ async def list_positions(current_user: dict = Depends(get_current_user)):
 @router.get("/orders", response_model=dict)
 async def list_orders(limit: int = Query(50, ge=1, le=200), current_user: dict = Depends(get_current_user)):
     db = get_mongo_db()
+    await _settle_otc_fund_orders(current_user["id"])
     cursor = db["paper_orders"].find({"user_id": current_user["id"]}).sort("created_at", -1).limit(limit)
     items = await cursor.to_list(None)
     # 去除 _id
@@ -1012,3 +1057,141 @@ async def update_market_rules_commission(req: CommissionUpdateRequest):
 
     logger.info(f"✅ 更新佣金配置: {updated} 个市场")
     return ok({"message": f"已更新 {updated} 个市场的佣金配置", "updated": updated})
+
+
+class SubscribeOtcFundRequest(BaseModel):
+    """场外基金申购。金额以人民币计，不使用股票的整手股数。"""
+    code: str = Field(..., description="6位场外基金代码，例如 000001")
+    amount: float = Field(..., gt=0, le=100_000_000, description="申购金额（元）")
+    analysis_id: Optional[str] = None
+    confirm_live: bool = Field(False, description="实盘申购必须为 true；模拟盘忽略")
+
+
+class RedeemOtcFundRequest(BaseModel):
+    code: str = Field(..., description="6位场外基金代码")
+    shares: float = Field(..., gt=0, description="赎回份额，最多 2 位小数")
+    confirm_live: bool = Field(False, description="实盘赎回必须为 true；模拟盘忽略")
+
+
+async def _settle_otc_fund_orders(user_id: str) -> None:
+    """到达确认日时，把模拟场外基金申购从待确认改成可用。失败不影响股票查询。"""
+    try:
+        service = _build_otc_fund_service()
+        broker = service.broker
+        if getattr(broker, "name", None) == "paper":
+            await broker.settle_due(user_id)
+    except Exception:
+        logger.warning("场外基金确认状态刷新失败", exc_info=True)
+
+
+def _build_otc_fund_service():
+    from app.core.database import get_mongo_db
+    from app.services.otc_fund.service import build_otc_fund_service
+    return build_otc_fund_service(db=get_mongo_db())
+
+
+def _ensure_otc_fund_access(service, current_user: dict) -> None:
+    from app.services.otc_fund.config import live_fund_access_allowed
+
+    broker_name = getattr(service.broker, "name", "paper")
+    if not live_fund_access_allowed(broker_name, bool(current_user.get("is_admin"))):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="场外基金实盘通道使用服务器配置的 QMT 资金账号，只有管理员可以查询或下单",
+        )
+
+
+def _raise_otc_fund_error(exc: Exception) -> None:
+    from app.services.otc_fund.errors import OtcFundError
+    if isinstance(exc, OtcFundError):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    raise exc
+
+
+@router.get("/funds/positions", response_model=dict)
+async def list_otc_fund_positions(current_user: dict = Depends(get_current_user)):
+    """场外基金持仓。确认日前可用份额为 0。"""
+    service = _build_otc_fund_service()
+    _ensure_otc_fund_access(service, current_user)
+    try:
+        items = await service.list_positions(current_user["id"])
+    except Exception as exc:
+        _raise_otc_fund_error(exc)
+    return ok({"items": items})
+
+
+@router.get("/funds/orders", response_model=dict)
+async def list_otc_fund_orders(
+    limit: int = Query(50, ge=1, le=200),
+    current_user: dict = Depends(get_current_user),
+):
+    """场外基金申购/赎回状态。pending_confirm 表示尚未到确认日。"""
+    service = _build_otc_fund_service()
+    _ensure_otc_fund_access(service, current_user)
+    try:
+        items = await service.list_orders(current_user["id"], limit=limit)
+    except Exception as exc:
+        _raise_otc_fund_error(exc)
+    return ok({"items": items})
+
+
+@router.get("/funds/orders/{order_id}", response_model=dict)
+async def get_otc_fund_order(order_id: str, current_user: dict = Depends(get_current_user)):
+    service = _build_otc_fund_service()
+    _ensure_otc_fund_access(service, current_user)
+    try:
+        order = await service.get_order(current_user["id"], order_id)
+    except Exception as exc:
+        _raise_otc_fund_error(exc)
+    return ok({"order": order})
+
+
+@router.get("/funds/{code}", response_model=dict)
+async def get_otc_fund_quote(
+    code: str,
+    amount: Optional[float] = Query(None, gt=0, le=100_000_000, description="传入后附带申购估算，不会下单"),
+    current_user: dict = Depends(get_current_user),
+):
+    """研究一只场外基金。不会提交委托。"""
+    del current_user
+    service = _build_otc_fund_service()
+    try:
+        payload = await service.research(code, amount=amount)
+    except Exception as exc:
+        _raise_otc_fund_error(exc)
+    return ok(payload)
+
+
+@router.post("/funds/subscribe", response_model=dict)
+async def subscribe_otc_fund(payload: SubscribeOtcFundRequest, current_user: dict = Depends(get_current_user)):
+    """按金额申购场外基金。默认记入模拟账户；实盘需要环境开关和 confirm_live。"""
+    service = _build_otc_fund_service()
+    _ensure_otc_fund_access(service, current_user)
+    try:
+        order = await service.subscribe(
+            current_user["id"],
+            payload.code,
+            payload.amount,
+            analysis_id=payload.analysis_id,
+            confirm_live=payload.confirm_live,
+        )
+    except Exception as exc:
+        _raise_otc_fund_error(exc)
+    return ok({"order": order})
+
+
+@router.post("/funds/redeem", response_model=dict)
+async def redeem_otc_fund(payload: RedeemOtcFundRequest, current_user: dict = Depends(get_current_user)):
+    """赎回已确认的场外基金份额。模拟赎回同样要等到确认日才回款。"""
+    service = _build_otc_fund_service()
+    _ensure_otc_fund_access(service, current_user)
+    try:
+        order = await service.redeem(
+            current_user["id"],
+            payload.code,
+            payload.shares,
+            confirm_live=payload.confirm_live,
+        )
+    except Exception as exc:
+        _raise_otc_fund_error(exc)
+    return ok({"order": order})

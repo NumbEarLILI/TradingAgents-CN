@@ -2,11 +2,12 @@
 
 from typing import Any, Dict, Optional
 
+from app.services.otc_fund.calendar import shanghai_now
 from app.services.otc_fund.codes import normalize_otc_fund_code
 from app.services.otc_fund.config import OtcFundConfig, load_otc_fund_config
 from app.services.otc_fund.errors import OtcFundError
-from app.services.otc_fund.pricing import estimate_subscription
-from app.services.otc_fund.calendar import shanghai_now
+from app.services.otc_fund.pricing import build_redemption_estimate, estimate_subscription
+from app.services.otc_fund.profile import render_fund_analysis
 
 
 class OtcFundService:
@@ -17,25 +18,36 @@ class OtcFundService:
         self.config = config
         self.now_provider = now_provider or shanghai_now
 
-    async def research(self, code: str, amount: Optional[float] = None) -> Dict[str, Any]:
+    async def research(
+        self,
+        code: str,
+        amount: Optional[float] = None,
+        shares: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """查询研究和估算。不调用经纪适配器，因此不会申购或赎回。"""
         normalized = normalize_otc_fund_code(code)
         quote = self.quote_provider.get_quote(normalized)
         quote.code = normalized
-        payload: Dict[str, Any] = {
-            "quote": quote.to_dict(),
-            "estimate": None,
-            "execution": self.config.to_public_dict(),
-            "order_placed": False,
-        }
+        now = self.now_provider()
+        estimate = None
         if amount is not None:
             estimate = estimate_subscription(
                 quote,
                 amount,
-                now=self.now_provider(),
+                now=now,
                 fee_discount=self.config.fee_discount,
             )
-            payload["estimate"] = estimate.to_dict()
-        return payload
+        redeem_estimate = None
+        if shares is not None:
+            redeem_estimate = build_redemption_estimate(quote, shares, now=now)
+        return {
+            "quote": quote.to_dict(),
+            "estimate": None if estimate is None else estimate.to_dict(),
+            "redeem_estimate": None if redeem_estimate is None else redeem_estimate.to_dict(),
+            "report": render_fund_analysis(quote, estimate, redeem_estimate),
+            "execution": self.config.to_public_dict(),
+            "order_placed": False,
+        }
 
     async def subscribe(self, user_id: str, code: str, amount: float, **kwargs) -> Dict[str, Any]:
         order = await self.broker.subscribe(user_id, code, amount, **kwargs)

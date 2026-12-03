@@ -4,25 +4,18 @@ from typing import Optional
 
 from app.services.otc_fund.calendar import shanghai_now
 from app.services.otc_fund.codes import normalize_otc_fund_code
+from app.services.otc_fund.models import FundQuote, RedemptionEstimate, SubscriptionEstimate
 from app.services.otc_fund.pricing import estimate_subscription
 
 
-def render_otc_fund_profile(
-    symbol: str,
-    amount: Optional[float] = None,
-    provider=None,
-    now=None,
-    fee_discount: float = 1.0,
+def render_fund_analysis(
+    quote: FundQuote,
+    estimate: Optional[SubscriptionEstimate] = None,
+    redeem: Optional[RedemptionEstimate] = None,
 ) -> str:
-    """provider 默认走 AKShare。"""
-    if provider is None:
-        from app.services.otc_fund.akshare_client import AkshareResearchProvider
-        provider = AkshareResearchProvider()
-
-    code = normalize_otc_fund_code(symbol)
-    quote = provider.get_quote(code)
+    """把已经取到的行情和估算写成研究说明。不访问网络，也不下单。"""
     lines = [
-        f"# {code} 场外基金研究",
+        f"# {quote.code} 场外基金研究",
         "",
         "本工具只做研究，不会提交申购或赎回。",
         "",
@@ -40,13 +33,7 @@ def render_otc_fund_profile(
         f"- 数据来源: {quote.source}",
         "",
     ]
-    if amount is not None:
-        estimate = estimate_subscription(
-            quote,
-            amount,
-            now=now or shanghai_now(),
-            fee_discount=fee_discount,
-        )
+    if estimate is not None:
         lines.extend([
             "## 按金额估算的申购",
             f"- 申购金额: {estimate.amount:.2f} 元",
@@ -60,5 +47,44 @@ def render_otc_fund_profile(
         for warning in estimate.warnings:
             lines.append(f"- 注意: {warning}")
         lines.append("")
-    lines.append("场内 ETF 请使用 ETF 工具。申购模拟单请调用模拟交易的场外基金接口。")
+    if redeem is not None:
+        lines.extend([
+            "## 按份额估算的赎回",
+            f"- 赎回份额: {redeem.shares:.2f}",
+            f"- 估算赎回费: {redeem.fee:.2f} 元",
+            f"- 估算赎回金额: {redeem.gross_amount:.2f} 元",
+            f"- 估算到账: {redeem.net_amount:.2f} 元",
+            f"- 申请日: {redeem.application_date}",
+            f"- 预计确认日: {redeem.confirm_date}",
+        ])
+        for warning in redeem.warnings:
+            lines.append(f"- 注意: {warning}")
+        lines.append("")
+    lines.append("场内 ETF 请使用 ETF 工具。申购或赎回模拟单请在模拟交易页面确认。")
     return "\n".join(lines)
+
+
+def render_otc_fund_profile(
+    symbol: str,
+    amount: Optional[float] = None,
+    provider=None,
+    now=None,
+    fee_discount: float = 1.0,
+) -> str:
+    """provider 默认走 AKShare。"""
+    if provider is None:
+        from app.services.otc_fund.akshare_client import AkshareResearchProvider
+        provider = AkshareResearchProvider()
+
+    code = normalize_otc_fund_code(symbol)
+    quote = provider.get_quote(code)
+    quote.code = code
+    estimate = None
+    if amount is not None:
+        estimate = estimate_subscription(
+            quote,
+            amount,
+            now=now or shanghai_now(),
+            fee_discount=fee_discount,
+        )
+    return render_fund_analysis(quote, estimate)

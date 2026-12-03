@@ -26,6 +26,26 @@ class FundQuote:
 
 
 @dataclass
+class RedemptionEstimate:
+    """赎回估算。只描述份额、费用和确认日，不代表已经下单。"""
+    code: str
+    shares: float
+    nav: float
+    nav_date: Optional[str]
+    fee_rate: float
+    fee_rate_source: str
+    fee: float
+    gross_amount: float
+    net_amount: float
+    application_date: str
+    confirm_date: str
+    warnings: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
 class SubscriptionEstimate:
     code: str
     amount: float

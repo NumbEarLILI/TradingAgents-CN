@@ -1150,13 +1150,14 @@ async def get_otc_fund_order(order_id: str, current_user: dict = Depends(get_cur
 async def get_otc_fund_quote(
     code: str,
     amount: Optional[float] = Query(None, gt=0, le=100_000_000, description="传入后附带申购估算，不会下单"),
+    shares: Optional[float] = Query(None, gt=0, description="传入后附带赎回估算，不会下单"),
     current_user: dict = Depends(get_current_user),
 ):
     """研究一只场外基金。不会提交委托。"""
     del current_user
     service = _build_otc_fund_service()
     try:
-        payload = await service.research(code, amount=amount)
+        payload = await service.research(code, amount=amount, shares=shares)
     except Exception as exc:
         _raise_otc_fund_error(exc)
     return ok(payload)

@@ -1,0 +1,135 @@
+"""按金额申购的份额与费用。
+
+前端收费的内扣法（基金合同里常见的写法）：
+
+    申购费用 = 申购金额 - 申购金额 / (1 + 申购费率)
+    净申购金额 = 申购金额 - 申购费用
+    申购份额 = 净申购金额 / 申请日单位净值，保留 2 位小数，第 3 位直接舍去
+
+费用先四舍五入到分。行情没有给出费率时，使用文档中的通用股票型档位，
+并在结果里标明 fee_rate_source=generic_fallback。
+"""
+
+import math
+from datetime import datetime
+from typing import List, Optional, Sequence, Tuple
+
+from app.services.otc_fund.calendar import subscription_dates
+from app.services.otc_fund.errors import OtcFundError
+from app.services.otc_fund.models import FundQuote, SubscriptionEstimate
+
+# (金额上限, 费率)。最后一档用 inf。这是通用股票型前端申购费，不是某只基金的合同。
+DEFAULT_FEE_TIERS: Tuple[Tuple[float, float], ...] = (
+    (1_000_000, 0.015),
+    (5_000_000, 0.010),
+    (10_000_000, 0.006),
+    (float("inf"), 0.001),
+)
+
+
+def truncate_to_cents(value: float) -> float:
+    """保留 2 位小数，余数舍去。"""
+    return math.floor((value * 100) + 1e-8) / 100
+
+
+def _tier_rate(amount: float, tiers: Sequence[Tuple[float, float]]) -> float:
+    for ceiling, rate in tiers:
+        if amount < ceiling or ceiling == float("inf"):
+            return rate
+    return tiers[-1][1]
+
+
+def select_fee_rate(quote: FundQuote, amount: float, fee_discount: float = 1.0) -> Tuple[float, str]:
+    if fee_discount < 0 or fee_discount > 1:
+        raise OtcFundError("OTC_FUND_FEE_DISCOUNT 必须在 0 到 1 之间")
+
+    if quote.fee_tiers:
+        tiers = tuple((float(item["max_amount"]), float(item["rate"])) for item in quote.fee_tiers)
+        rate = _tier_rate(amount, tiers)
+        source = "quote_tiers"
+    elif quote.fee_rate is not None:
+        rate = float(quote.fee_rate)
+        source = "quote"
+    else:
+        rate = _tier_rate(amount, DEFAULT_FEE_TIERS)
+        source = "generic_fallback"
+
+    return rate * fee_discount, source
+
+
+def estimate_subscription(
+    quote: FundQuote,
+    amount: float,
+    *,
+    now: datetime,
+    fee_discount: float = 1.0,
+) -> SubscriptionEstimate:
+    amount = round(float(amount), 2)
+    if amount <= 0:
+        raise OtcFundError("申购金额必须大于 0")
+    if quote.nav is None or quote.nav <= 0:
+        raise OtcFundError(f"{quote.code} 缺少可用单位净值，不能估算申购份额")
+    if amount + 1e-9 < float(quote.min_purchase_amount or 0):
+        raise OtcFundError(
+            f"申购金额 {amount:.2f} 低于起购金额 {quote.min_purchase_amount:.2f}"
+        )
+    if quote.purchase_status == "paused":
+        raw = quote.purchase_status_raw or "暂停申购"
+        raise OtcFundError(f"{quote.code} 当前不可申购（{raw}）")
+
+    fee_rate, fee_source = select_fee_rate(quote, amount, fee_discount)
+    if fee_rate < 0:
+        raise OtcFundError("申购费率不能为负")
+
+    net_unrounded = amount / (1 + fee_rate) if fee_rate else amount
+    fee = round(amount - net_unrounded, 2)
+    net_amount = round(amount - fee, 2)
+    shares = truncate_to_cents(net_amount / quote.nav)
+    if shares <= 0:
+        raise OtcFundError("按当前净值和费率估算的申购份额为 0，请提高申购金额")
+
+    application_date, confirm_date = subscription_dates(now)
+    nav_is_estimate = not quote.nav_date or quote.nav_date != application_date
+    warnings: List[str] = []
+    if nav_is_estimate:
+        warnings.append("份额按最近公布的单位净值估算。申请日净值通常收盘后才公布，确认份额可能不同。")
+    if fee_source == "generic_fallback":
+        warnings.append("行情没有给出申购费率，已使用通用股票型前端申购费档位，不是这只基金的合同费率。")
+    if quote.purchase_status == "unknown":
+        warnings.append("行情没有给出申购状态。模拟申购仍会继续；实盘以券商柜台的受理结果为准。")
+    if fee_discount not in (1, 1.0):
+        warnings.append(f"已按 OTC_FUND_FEE_DISCOUNT={fee_discount} 对申购费率打折。")
+
+    return SubscriptionEstimate(
+        code=quote.code,
+        amount=amount,
+        nav=float(quote.nav),
+        nav_date=quote.nav_date,
+        nav_is_estimate=nav_is_estimate,
+        fee_rate=fee_rate,
+        fee_rate_source=fee_source,
+        fee=fee,
+        net_amount=net_amount,
+        estimated_shares=shares,
+        min_purchase_amount=float(quote.min_purchase_amount or 0),
+        purchase_status=quote.purchase_status,
+        application_date=application_date,
+        confirm_date=confirm_date,
+        warnings=warnings,
+    )
+
+
+def estimate_redemption(shares: float, nav: float, redeem_fee_rate: Optional[float]) -> Tuple[float, float, float]:
+    """返回 (赎回费, 到账金额, 实际使用的费率)。费率缺失时按 0。"""
+    shares = round(float(shares), 2)
+    if shares <= 0:
+        raise OtcFundError("赎回份额必须大于 0")
+    if nav <= 0:
+        raise OtcFundError("缺少可用单位净值，不能估算赎回金额")
+    rate = float(redeem_fee_rate or 0)
+    if rate < 0:
+        raise OtcFundError("赎回费率不能为负")
+    gross = round(shares * nav, 2)
+    fee = round(gross * rate, 2)
+    net = round(gross - fee, 2)
+    return fee, net, rate

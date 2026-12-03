@@ -12,13 +12,14 @@ from app.services.otc_fund.calendar import shanghai_now
 class OtcFundService:
     def __init__(self, broker: Any, research: Any, config: OtcFundConfig, now_provider=None):
         self.broker = broker
-        self.research = research
+        # 不能叫 research：实例属性会盖住下面的 research() 方法，HTTP 查询会变成调用行情对象。
+        self.quote_provider = research
         self.config = config
         self.now_provider = now_provider or shanghai_now
 
     async def research(self, code: str, amount: Optional[float] = None) -> Dict[str, Any]:
         normalized = normalize_otc_fund_code(code)
-        quote = self.research.get_quote(normalized)
+        quote = self.quote_provider.get_quote(normalized)
         quote.code = normalized
         payload: Dict[str, Any] = {
             "quote": quote.to_dict(),

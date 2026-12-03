@@ -181,6 +181,25 @@ def test_dry_run_does_not_place_an_order():
     assert result["execution"]["live_trading"] is False
 
 
+@pytest.mark.asyncio
+async def test_service_research_method_is_not_shadowed_by_provider():
+    from app.services.otc_fund.config import OtcFundConfig
+    from app.services.otc_fund.service import OtcFundService
+
+    provider = PayloadResearchProvider({"000001": json.loads(FIXTURE.read_text(encoding="utf-8"))})
+    service = OtcFundService(
+        broker=None,
+        research=provider,
+        config=OtcFundConfig(),
+        now_provider=_clock(datetime(2026, 12, 2, 10, 0, tzinfo=SHANGHAI)),
+    )
+    result = await service.research("000001", 1000)
+    assert result["order_placed"] is False
+    assert result["estimate"]["estimated_shares"] == 936.52
+    assert result["execution"]["broker"] == "paper"
+    assert result["execution"]["live_trading"] is False
+
+
 def test_research_tool_estimates_without_ordering():
     provider = PayloadResearchProvider({"000001": json.loads(FIXTURE.read_text(encoding="utf-8"))})
     text = render_otc_fund_profile(

@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 from app.services.otc_fund.codes import normalize_otc_fund_code
 from app.services.otc_fund.errors import OtcFundError
 from app.services.otc_fund.models import FundQuote
-from app.services.otc_fund.pricing import estimate_redemption, estimate_subscription
+from app.services.otc_fund.pricing import estimate_redemption, redemption_fee_warnings, estimate_subscription
 
 
 def _shares(value: Any) -> float:
@@ -168,9 +168,7 @@ class PaperOtcFundBroker:
             "live": False,
             "created_at": now_iso,
             "filled_at": None,
-            "warnings": [] if quote.redeem_fee_rate is not None else [
-                "行情没有给出赎回费率，模拟到账金额未扣除赎回费，也没有按持有不满 7 天加收惩罚性赎回费。"
-            ],
+            "warnings": redemption_fee_warnings(quote),
         }
         await self.ledger.insert_order(order)
         position["available_qty"] = _shares(available - shares)

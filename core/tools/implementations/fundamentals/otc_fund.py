@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 @register_tool(
     tool_id="get_otc_fund_profile",
     name="场外基金研究",
-    description="查询国内场外开放式基金（6位代码，如000001）的净值、申购状态、费率和按金额估算的申购份额。不会下单。",
+    description="查询国内场外开放式基金（6位代码，如000001、008888）的资料、费率、净值业绩、回撤和持仓。只做研究，不会下单。",
     category="fundamentals",
     is_online=True,
     auto_register=True,

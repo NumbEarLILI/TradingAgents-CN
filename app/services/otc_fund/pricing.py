@@ -94,7 +94,9 @@ def estimate_subscription(
     if nav_is_estimate:
         warnings.append("份额按最近公布的单位净值估算。申请日净值通常收盘后才公布，确认份额可能不同。")
     if fee_source == "generic_fallback":
-        warnings.append("行情没有给出申购费率，已使用通用股票型前端申购费档位，不是这只基金的合同费率。")
+        warnings.append("行情没有给出申购费率，已使用通用股票型前端申购费档位，不是这只基金的合同费率，也不是 0 费率。")
+        if quote.share_class == "C":
+            warnings.append("这是 C 类份额。没有读到公布的申购费率，所以没有按 0 费率估算。")
     if quote.purchase_status == "unknown":
         warnings.append("行情没有给出申购状态。模拟申购仍会继续；实盘以券商柜台的受理结果为准。")
     if fee_discount not in (1, 1.0):
@@ -119,6 +121,40 @@ def estimate_subscription(
     )
 
 
+def short_hold_redeem_rate(quote: FundQuote) -> Optional[float]:
+    rates = [
+        float(tier["rate"])
+        for tier in (quote.redeem_fee_tiers or [])
+        if tier.get("short_hold") and tier.get("rate") is not None
+    ]
+    if not rates:
+        return None
+    return max(rates)
+
+
+def redemption_fee_warnings(quote: FundQuote) -> List[str]:
+    """赎回估算说明。费率缺失时写明没有按 0 或惩罚费率扣款，有分档时写明持有假设。"""
+    penalty = short_hold_redeem_rate(quote)
+    warnings: List[str] = []
+    if quote.redeem_fee_rate is None:
+        if quote.redeem_fee_tiers:
+            warnings.append("公布了分档赎回费，但估算不知道持有天数，因此没有扣除赎回费。请按持有期限查看费率表。")
+        else:
+            warnings.append("行情没有给出赎回费率，估算到账金额未扣除赎回费，也没有按持有不满 7 天加收惩罚性赎回费。")
+        if penalty is not None:
+            warnings.append(f"已公布的短期赎回费（持有不满 7 天）为 {penalty:.2%}，没有计入这笔估算。")
+        if quote.max_redeem_fee_rate is not None and not quote.redeem_fee_tiers:
+            warnings.append(
+                f"档案标了最高赎回费率 {quote.max_redeem_fee_rate:.2%}，没有持有期限分档，估算没有按这个最高值扣费。"
+            )
+        return warnings
+    if quote.redeem_fee_basis:
+        warnings.append(f"赎回估算按{quote.redeem_fee_basis} {float(quote.redeem_fee_rate):.2%}。")
+    if penalty is not None and float(quote.redeem_fee_rate) + 1e-12 < penalty:
+        warnings.append(f"持有不满 7 天的惩罚性赎回费为 {penalty:.2%}，没有计入这笔估算。")
+    return warnings
+
+
 def build_redemption_estimate(quote: FundQuote, shares: float, *, now: datetime) -> RedemptionEstimate:
     """按最近净值估算赎回，不写账户、不提交委托。"""
     if quote.nav is None or quote.nav <= 0:
@@ -131,9 +167,7 @@ def build_redemption_estimate(quote: FundQuote, shares: float, *, now: datetime)
     gross_amount = round(net_amount + fee, 2)
     application_date, confirm_date = subscription_dates(now)
     fee_source = "quote" if quote.redeem_fee_rate is not None else "assumed_zero"
-    warnings: List[str] = []
-    if quote.redeem_fee_rate is None:
-        warnings.append("行情没有给出赎回费率，估算到账金额未扣除赎回费，也没有按持有不满 7 天加收惩罚性赎回费。")
+    warnings = redemption_fee_warnings(quote)
     if not quote.nav_date or quote.nav_date != application_date:
         warnings.append("赎回金额按最近公布的单位净值估算。确认净值通常在申请日收盘后才公布。")
     return RedemptionEstimate(

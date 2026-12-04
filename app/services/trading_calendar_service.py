@@ -103,7 +103,7 @@ class TradingCalendarService:
             import asyncio
             import pandas as pd
 
-            df = await asyncio.to_thread(ak.tool_trade_date_hist_sina)
+            df = await asyncio.to_thread(ak.calendar_trade_date_hist_sina if hasattr(ak, 'calendar_trade_date_hist_sina') else ak.tool_trade_date_hist_sina)
             if df is None or df.empty:
                 return None
 

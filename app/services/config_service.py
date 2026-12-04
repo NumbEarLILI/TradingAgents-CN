@@ -1993,7 +1993,7 @@ class ConfigService:
                     import akshare as ak
                     # 使用更轻量级的接口测试 - 获取交易日历
                     # 这个接口数据量小，响应快，更适合测试连接
-                    df = ak.tool_trade_date_hist_sina()
+                    df = (ak.calendar_trade_date_hist_sina() if hasattr(ak, 'calendar_trade_date_hist_sina') else ak.tool_trade_date_hist_sina())
 
                     if df is not None and len(df) > 0:
                         response_time = time.time() - start_time

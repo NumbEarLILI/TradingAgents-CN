@@ -225,8 +225,8 @@ async def analyze_user_watchlist_batch(
     stocks: List[Dict[str, Any]],
     analysis_date: str,
     analysis_depth: int = 3,
-    quick_analysis_model: str = "qwen-plus",
-    deep_analysis_model: str = "qwen-max"
+    quick_analysis_model: str = "deepseek-flash",
+    deep_analysis_model: str = "deepseek-flash"
 ) -> Dict[str, Any]:
     """
     批量分析用户的股票关注列表（并发执行）- 使用 v2.0 引擎
@@ -533,8 +533,8 @@ async def run_watchlist_analysis():
     try:
         # 🔥 获取系统默认模型配置（从数据库）
         system_default_models = await get_system_default_models()
-        default_quick_model = system_default_models.get("quick_analysis_model", "qwen-plus")
-        default_deep_model = system_default_models.get("deep_analysis_model", "qwen-max")
+        default_quick_model = system_default_models.get("quick_analysis_model", "deepseek-flash")
+        default_deep_model = system_default_models.get("deep_analysis_model", "deepseek-flash")
         
         logger.info(f"📋 系统默认模型配置: 快速={default_quick_model}, 深度={default_deep_model}")
         
@@ -635,16 +635,16 @@ async def get_system_default_models() -> Dict[str, str]:
         if system_config and "system_settings" in system_config:
             system_settings = system_config["system_settings"]
             return {
-                "quick_analysis_model": system_settings.get("quick_analysis_model", "qwen-plus"),
-                "deep_analysis_model": system_settings.get("deep_analysis_model", "qwen-max")
+                "quick_analysis_model": system_settings.get("quick_analysis_model", "deepseek-flash"),
+                "deep_analysis_model": system_settings.get("deep_analysis_model", "deepseek-flash")
             }
     except Exception as e:
         logger.warning(f"⚠️ 获取系统默认模型配置失败: {e}，使用代码默认值")
     
     # 如果获取失败，返回代码默认值
     return {
-        "quick_analysis_model": "qwen-plus",
-        "deep_analysis_model": "qwen-max"
+        "quick_analysis_model": "deepseek-flash",
+        "deep_analysis_model": "deepseek-flash"
     }
 
 
@@ -926,8 +926,8 @@ async def run_scheduled_analysis_slot(config_id: str, user_id: str, slot_index: 
                 config.get("default_analysis_depth", 3)
             )
             # 🔥 确定分析模型：直接使用系统默认值（前端界面没有配置这些字段的地方）
-            quick_model = system_default_models.get("quick_analysis_model", "qwen-plus")
-            deep_model = system_default_models.get("deep_analysis_model", "qwen-max")
+            quick_model = system_default_models.get("quick_analysis_model", "deepseek-flash")
+            deep_model = system_default_models.get("deep_analysis_model", "deepseek-flash")
 
             logger.info(f"     分析深度: {analysis_depth}")
             logger.info(f"     快速模型: {quick_model} (系统默认值)")

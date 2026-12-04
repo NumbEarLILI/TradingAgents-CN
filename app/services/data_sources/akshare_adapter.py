@@ -552,7 +552,7 @@ class AKShareAdapter(DataSourceAdapter):
             
             # 调用 tool_trade_date_hist_sina() 获取交易日历
             # 返回格式：DataFrame，包含一个列 'trade_date'，格式为 'YYYY-MM-DD'
-            df = ak.tool_trade_date_hist_sina()
+            df = (ak.calendar_trade_date_hist_sina() if hasattr(ak, 'calendar_trade_date_hist_sina') else ak.tool_trade_date_hist_sina())
             
             if df is not None and not df.empty:
                 # 获取今天向前1个月的数据

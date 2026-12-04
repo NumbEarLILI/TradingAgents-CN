@@ -1284,7 +1284,7 @@ class TradeReviewService:
             from app.services.simple_analysis_service import get_provider_and_url_by_model_sync
             from tradingagents.graph.trading_graph import create_llm_by_provider
 
-            model_name = "qwen-plus"
+            model_name = "deepseek-flash"
             provider_info = get_provider_and_url_by_model_sync(model_name)
 
             logger.info(f"🏭 [AI复盘] 模型供应商: {provider_info.get('provider', '未知')}")
@@ -2741,7 +2741,7 @@ class TradeReviewService:
         prompt = self._append_review_guardrails(prompt)
 
         try:
-            model_name = "qwen-plus"
+            model_name = "deepseek-flash"
             provider_info = get_provider_and_url_by_model_sync(model_name)
 
             # 使用同步 requests 调用，避免异步 httpx 的代理问题
@@ -3356,14 +3356,14 @@ class TradeReviewService:
             else:
                 logger.warning(f"⚠️ [工作流复盘] system_settings中未找到quick_analysis_model或deep_analysis_model，使用默认配置")
                 # 如果没有配置，使用默认值
-                legacy_config["quick_think_llm"] = quick_analysis_model or "qwen-turbo"
-                legacy_config["deep_think_llm"] = deep_analysis_model or "qwen-plus"
+                legacy_config["quick_think_llm"] = quick_analysis_model or "deepseek-flash"
+                legacy_config["deep_think_llm"] = deep_analysis_model or "deepseek-flash"
                 legacy_config["llm_provider"] = "dashscope"
         except Exception as e:
             logger.error(f"❌ [工作流复盘] 从数据库获取模型配置失败: {e}", exc_info=True)
             # 失败时使用默认配置
             from app.services.simple_analysis_service import get_provider_and_url_by_model_sync
-            model_name = "qwen-plus"
+            model_name = "deepseek-flash"
             provider_info = get_provider_and_url_by_model_sync(model_name)
             legacy_config = {
                 "llm_provider": provider_info.get("provider", "dashscope"),

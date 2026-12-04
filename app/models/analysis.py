@@ -63,8 +63,8 @@ class AnalysisParameters(BaseModel):
     include_risk: bool = True
     language: str = "zh-CN"
     # 模型配置
-    quick_analysis_model: Optional[str] = "qwen-turbo"
-    deep_analysis_model: Optional[str] = "qwen-max"
+    quick_analysis_model: Optional[str] = "deepseek-flash"
+    deep_analysis_model: Optional[str] = "deepseek-flash"
     # 引擎选择（默认使用 v2.0 引擎）
     engine: AnalysisEngine = Field(
         default=AnalysisEngine.V2,

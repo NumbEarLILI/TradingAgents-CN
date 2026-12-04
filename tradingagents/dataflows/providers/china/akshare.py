@@ -1410,7 +1410,7 @@ class AKShareProvider(BaseStockDataProvider):
 
             # 方法2: 尝试获取单只股票实时数据
             def fetch_individual_spot():
-                return self.ak.stock_zh_a_hist(symbol=code, period="daily", adjust="")
+                return _ak_hist_compat(self.ak, symbol=code, period="daily", adjust="")
 
             try:
                 hist_df = await asyncio.to_thread(fetch_individual_spot)
@@ -1735,7 +1735,7 @@ class AKShareProvider(BaseStockDataProvider):
             for attempt in range(max_retries):
                 try:
                     def fetch_historical_data():
-                        return self.ak.stock_zh_a_hist(
+                        return _ak_hist_compat(self.ak, 
                             symbol=code,
                             period=ak_period,
                             start_date=start_date_formatted,
@@ -2604,3 +2604,19 @@ def get_akshare_provider() -> AKShareProvider:
     if _akshare_provider is None:
         _akshare_provider = AKShareProvider()
     return _akshare_provider
+
+# ===== hermes: 东财 push2 限流时自动降级到新浪/腾讯 =====
+def _ak_hist_compat(ak, symbol=None, period="daily", start_date=None, end_date=None, adjust="", **kwargs):
+    """优先东财(stock_zh_a_hist)，被限流则降级新浪(stock_zh_a_daily)→腾讯(stock_zh_a_hist_tx)"""
+    code = str(symbol or "").replace(".SH", "").replace(".SZ", "")
+    s = (start_date or "19900101").replace("-", "")
+    e = (end_date or "20991231").replace("-", "")
+    try:
+        return ak.stock_zh_a_hist(symbol=code, period=period, start_date=s, end_date=e, adjust=adjust, **kwargs)
+    except Exception:
+        prefix = "sh" if code.startswith(("6", "9", "5")) else ("bj" if code.startswith(("4", "8")) else "sz")
+        try:
+            return ak.stock_zh_a_daily(symbol=f"{prefix}{code}", start_date=s, end_date=e, adjust=adjust)
+        except Exception:
+            return ak.stock_zh_a_hist_tx(symbol=f"{prefix}{code}", start_date=s, end_date=e)
+# ===== end hermes =====

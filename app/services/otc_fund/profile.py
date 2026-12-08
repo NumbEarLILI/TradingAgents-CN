@@ -22,6 +22,12 @@ def _pct(rate: Optional[float], *, annual: bool = False, signed: bool = False) -
     return f"{text}/年" if annual else text
 
 
+def _rating_text(quote) -> Optional[str]:
+    if quote.rating and quote.rating_agency:
+        return f"{quote.rating}（{quote.rating_agency}）"
+    return quote.rating or quote.rating_agency
+
+
 def _line(label: str, value: Any, missing: str = "未公布") -> str:
     if value is None or str(value).strip() in {"", "-", "--"}:
         return f"- {label}: {missing}"
@@ -106,6 +112,10 @@ def render_fund_analysis(
         _line("成立日期", quote.inception_date),
         _line("规模", quote.aum),
         _line("风险等级", quote.risk_level),
+        _line("基金评级", _rating_text(quote), "未公布"),
+        _line("份额规模", quote.share_scale),
+        _line("成立来分红", quote.dividend_since_inception),
+        _line("发行日期", quote.issue_date),
         _line("业绩比较基准", quote.benchmark),
         _line("跟踪标的", quote.tracking_target),
         f"- 单位净值: {quote.nav if quote.nav is not None else '-'}",
@@ -116,6 +126,17 @@ def render_fund_analysis(
         f"- 起购金额: {quote.min_purchase_amount:.2f} 元",
         f"- 数据来源: {quote.source}",
         "",
+    ])
+    if quote.investment_objective or quote.investment_strategy or quote.risk_profile:
+        lines.extend(["## 投资说明"])
+        if quote.investment_objective:
+            lines.append(f"- 投资目标: {quote.investment_objective}")
+        if quote.investment_strategy:
+            lines.append(f"- 投资策略: {quote.investment_strategy}")
+        if quote.risk_profile:
+            lines.append(f"- 风险收益特征: {quote.risk_profile}")
+        lines.append("")
+    lines.extend([
         "## 费率",
         "- 申购费率: "
         + (
@@ -147,6 +168,27 @@ def render_fund_analysis(
         lines.append(f"- 缺失: {gap}")
     lines.extend(["", "## 业绩与风险"])
     lines.extend(_performance_lines(quote.performance))
+    if quote.published_risk:
+        lines.extend(["", "## 公布的风险指标", "- 来源: fund_individual_analysis_xq。这组数字不是上面按净值序列计算的结果。"])
+        for item in quote.published_risk:
+            lines.append(
+                f"- {item.get('period')}: 年化波动 {item.get('volatility_pct') if item.get('volatility_pct') is not None else '-'}%"
+                f"，夏普 {item.get('sharpe') if item.get('sharpe') is not None else '-'}"
+                f"，最大回撤 {item.get('max_drawdown_pct') if item.get('max_drawdown_pct') is not None else '-'}%"
+            )
+    if quote.profit_probability:
+        lines.extend(["", "## 历史持有盈利概率", "- 来源: fund_individual_profit_probability_xq。按历史任意时点买入后的统计，不是未来收益承诺。"])
+        for item in quote.profit_probability:
+            lines.append(
+                f"- {item.get('holding_period')}: 盈利概率 {item.get('profit_probability_pct')}%"
+                f"，平均收益 {item.get('average_return_pct')}%"
+            )
+    if quote.dividends:
+        lines.extend(["", "## 分红"])
+        for item in quote.dividends:
+            lines.append(
+                f"- {item.get('year') or item.get('register_date') or '-'}: {item.get('per_share') or '-'}"
+            )
     lines.extend(["", "## 持仓与资产配置"])
     if quote.holdings:
         lines.append(f"- 重仓股报告期: {quote.holdings_as_of or '-'}")
@@ -161,6 +203,11 @@ def render_fund_analysis(
             lines.append(f"  - {item.get('asset')}: {item.get('weight_pct'):.2f}%")
     else:
         lines.append("- 没有读到公开资产配置。")
+    if quote.bond_holdings:
+        lines.append("- 债券持仓:")
+        for item in quote.bond_holdings:
+            weight = "-" if item.get("weight_pct") is None else f"{item['weight_pct']:.2f}%"
+            lines.append(f"  - {item.get('name') or '-'}（{item.get('code') or '-'}）占净值 {weight}")
     if quote.industry_allocation:
         lines.append("- 行业配置:")
         for item in quote.industry_allocation:
@@ -173,7 +220,12 @@ def render_fund_analysis(
             "- 这里只列公开排名，不替代上面按净值序列计算的收益。",
         ])
         for row in quote.peer["rows"]:
-            lines.append(f"- {row.get('period')}: {row.get('rank')}")
+            extra = ""
+            if row.get("published_return_pct") is not None:
+                extra += f"，公布收益 {row['published_return_pct']}%"
+            if row.get("published_drawdown_pct") is not None:
+                extra += f"，公布最大回撤 {row['published_drawdown_pct']}%"
+            lines.append(f"- {row.get('period')}: {row.get('rank')}{extra}")
     lines.append("")
     if estimate is not None:
         lines.extend([

@@ -111,6 +111,12 @@ const routes: RouteRecordRaw[] = [
         name: 'SingleAnalysis',
         component: () => import('@/views/Analysis/SingleAnalysis.vue')
       },
+      {
+        path: 'fund',
+        name: 'FundAnalysis',
+        component: () => import('@/views/Analysis/FundAnalysis.vue'),
+        meta: { title: '基金分析', requiresAuth: true }
+      },
       // 批量分析（Pro）→ pro.routes.ts
       ...proAnalysisChildren,
       {

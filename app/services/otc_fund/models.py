@@ -38,6 +38,14 @@ class FundQuote:
     inception_date: Optional[str] = None
     aum: Optional[str] = None
     risk_level: Optional[str] = None
+    risk_profile: Optional[str] = None
+    investment_objective: Optional[str] = None
+    investment_strategy: Optional[str] = None
+    rating: Optional[str] = None
+    rating_agency: Optional[str] = None
+    share_scale: Optional[str] = None
+    dividend_since_inception: Optional[str] = None
+    issue_date: Optional[str] = None
     benchmark: Optional[str] = None
     tracking_target: Optional[str] = None
     share_class: Optional[str] = None
@@ -57,6 +65,10 @@ class FundQuote:
     asset_allocation: List[Dict[str, Any]] = field(default_factory=list)
     allocation_as_of: Optional[str] = None
     industry_allocation: List[Dict[str, Any]] = field(default_factory=list)
+    bond_holdings: List[Dict[str, Any]] = field(default_factory=list)
+    dividends: List[Dict[str, Any]] = field(default_factory=list)
+    published_risk: List[Dict[str, Any]] = field(default_factory=list)
+    profit_probability: List[Dict[str, Any]] = field(default_factory=list)
     peer: Optional[Dict[str, Any]] = None
     warnings: List[str] = field(default_factory=list)
 

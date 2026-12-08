@@ -3,6 +3,7 @@
     <!-- 页面头部 -->
     <div class="page-header">
       <div class="header-content">
+        <AnalysisModeTabs />
         <div class="title-section">
           <h1 class="page-title">
             <el-icon class="title-icon"><Document /></el-icon>
@@ -842,6 +843,7 @@ import {
   View,
 } from '@element-plus/icons-vue'
 import { analysisApi, type SingleAnalysisRequest } from '@/api/analysis'
+import AnalysisModeTabs from '@/components/Analysis/AnalysisModeTabs.vue'
 import { workflowApi, isSelectableAnalysisWorkflow, type WorkflowSummary } from '@/api/workflow'
 import { stocksApi, type FundamentalsResponse } from '@/api/stocks'
 import { stockSyncApi, type StockSyncTaskStatus, type SingleStockSyncResponse } from '@/api/stockSync'

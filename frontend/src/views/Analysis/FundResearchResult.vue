@@ -38,6 +38,13 @@
       </el-col>
     </el-row>
 
+    <template v-if="quote.investment_objective || quote.investment_strategy || quote.risk_profile">
+      <div class="fund-block-title">投资说明</div>
+      <p v-if="quote.investment_objective" class="fund-prose"><strong>投资目标：</strong>{{ quote.investment_objective }}</p>
+      <p v-if="quote.investment_strategy" class="fund-prose"><strong>投资策略：</strong>{{ quote.investment_strategy }}</p>
+      <p v-if="quote.risk_profile" class="fund-prose"><strong>风险收益特征：</strong>{{ quote.risk_profile }}</p>
+    </template>
+
     <div class="fund-block-title">费率</div>
     <el-descriptions :column="1" border size="small">
       <el-descriptions-item label="公布的申购费">{{ purchaseFeeLine(quote, analysis.estimate) }}</el-descriptions-item>
@@ -69,6 +76,42 @@
       <el-descriptions-item v-if="risk.method" label="波动算法">{{ risk.method }}</el-descriptions-item>
     </el-descriptions>
 
+    <template v-if="quote.published_risk?.length">
+      <div class="fund-block-title">公布的风险指标</div>
+      <p class="fund-note">来自公开接口的区间统计，不是上面按净值序列计算的结果。</p>
+      <el-table :data="quote.published_risk" size="small">
+        <el-table-column prop="period" label="区间" width="100" />
+        <el-table-column label="年化波动" width="110">
+          <template #default="{ row }">{{ publishedPoints(row.volatility_pct) }}</template>
+        </el-table-column>
+        <el-table-column prop="sharpe" label="夏普" width="90" />
+        <el-table-column label="最大回撤" width="110">
+          <template #default="{ row }">{{ publishedPoints(row.max_drawdown_pct) }}</template>
+        </el-table-column>
+      </el-table>
+    </template>
+    <template v-if="quote.profit_probability?.length">
+      <div class="fund-block-title">历史持有盈利概率</div>
+      <p class="fund-note">历史任意时点买入、持有满对应时长后的统计，不是对未来收益的承诺。</p>
+      <el-table :data="quote.profit_probability" size="small">
+        <el-table-column prop="holding_period" label="持有时长" width="120" />
+        <el-table-column label="盈利概率" width="120">
+          <template #default="{ row }">{{ publishedPoints(row.profit_probability_pct) }}</template>
+        </el-table-column>
+        <el-table-column label="平均收益" width="120">
+          <template #default="{ row }">{{ publishedPoints(row.average_return_pct) }}</template>
+        </el-table-column>
+      </el-table>
+    </template>
+    <template v-if="quote.dividends?.length">
+      <div class="fund-block-title">分红</div>
+      <el-table :data="quote.dividends" size="small">
+        <el-table-column prop="year" label="年份" width="100" />
+        <el-table-column prop="per_share" label="每份分红" min-width="140" />
+        <el-table-column prop="register_date" label="权益登记日" min-width="120" />
+      </el-table>
+    </template>
+
     <div class="fund-block-title">净值走势</div>
     <v-chart v-if="navChartOption" class="fund-chart" :option="navChartOption" autoresize />
     <el-empty v-else description="没有足够的净值序列，无法画图" :image-size="64" />
@@ -83,6 +126,13 @@
       </el-table-column>
     </el-table>
     <p v-else class="fund-missing">{{ holdings.stocksEmpty }}</p>
+    <el-table v-if="quote.bond_holdings?.length" :data="quote.bond_holdings" size="small">
+      <el-table-column prop="code" label="债券代码" width="120" />
+      <el-table-column prop="name" label="债券名称" min-width="140" />
+      <el-table-column label="占净值" width="100">
+        <template #default="{ row }">{{ weightText(row.weight_pct) }}</template>
+      </el-table-column>
+    </el-table>
     <p v-if="holdings.allocationAsOf" class="fund-note">资产配置 {{ holdings.allocationAsOf }}</p>
     <el-table v-if="holdings.allocation.length" :data="holdings.allocation" size="small">
       <el-table-column prop="asset" label="资产" min-width="120" />
@@ -104,6 +154,12 @@
       <el-table :data="quote.peer?.rows || []" size="small">
         <el-table-column prop="period" label="区间" width="120" />
         <el-table-column prop="rank" label="同类排名" min-width="140" />
+        <el-table-column label="公布收益" width="110">
+          <template #default="{ row }">{{ publishedPoints(row.published_return_pct) }}</template>
+        </el-table-column>
+        <el-table-column label="公布回撤" width="110">
+          <template #default="{ row }">{{ publishedPoints(row.published_drawdown_pct) }}</template>
+        </el-table-column>
       </el-table>
     </template>
 
@@ -139,6 +195,7 @@ import {
   holdingsView,
   performanceRows,
   profileRows,
+  publishedPoints,
   purchaseFeeLine,
   riskRows,
   showPeerSection,
@@ -188,4 +245,5 @@ function redeemStatusLabel(status?: string) {
 .fund-note { margin: 4px 0 8px; color: #909399; font-size: 12px; }
 .fund-missing { margin: 4px 0 8px; color: #909399; font-size: 13px; }
 .fund-chart { height: 280px; margin-bottom: 8px; }
+.fund-prose { margin: 0 0 8px; color: #606266; font-size: 13px; line-height: 1.7; }
 </style>

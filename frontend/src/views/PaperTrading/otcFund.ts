@@ -162,6 +162,18 @@ export interface FundAnalysisQuote {
   risk_level?: string | null
   benchmark?: string | null
   tracking_target?: string | null
+  issue_date?: string | null
+  share_scale?: string | null
+  dividend_since_inception?: string | null
+  rating?: string | null
+  rating_agency?: string | null
+  investment_objective?: string | null
+  investment_strategy?: string | null
+  risk_profile?: string | null
+  published_risk?: Array<Record<string, string | number | null>>
+  profit_probability?: Array<Record<string, string | number | null>>
+  dividends?: Array<Record<string, string | null>>
+  bond_holdings?: Array<{ code?: string | null; name?: string | null; weight_pct?: number | null }>
   fee_rate?: number | null
   fee_rate_origin?: string | null
   purchase_fee_tiers?: FeeTierView[]
@@ -217,7 +229,26 @@ export function profileRows(quote: FundAnalysisQuote | null | undefined) {
     { label: '风险等级', value: displayText(fund.risk_level) },
     { label: '业绩比较基准', value: displayText(fund.benchmark) },
     { label: '跟踪标的', value: displayText(fund.tracking_target) },
+    ...extraProfileRows(fund),
   ]
+}
+
+export function extraProfileRows(quote: FundAnalysisQuote | null | undefined) {
+  const fund = quote || {}
+  const rows: Array<{ label: string; value: string }> = []
+  if (fund.issue_date) rows.push({ label: '发行日期', value: String(fund.issue_date) })
+  if (fund.share_scale) rows.push({ label: '份额规模', value: String(fund.share_scale) })
+  if (fund.dividend_since_inception) rows.push({ label: '成立来分红', value: String(fund.dividend_since_inception) })
+  if (fund.rating || fund.rating_agency) {
+    const rating = [fund.rating, fund.rating_agency ? `（${fund.rating_agency}）` : ''].filter(Boolean).join('')
+    rows.push({ label: '基金评级', value: rating })
+  }
+  return rows
+}
+
+export function publishedPoints(value: unknown): string {
+  if (value == null || value === '' || !Number.isFinite(Number(value))) return '-'
+  return `${Number(value).toFixed(2)}%`
 }
 
 export function purchaseFeeLine(

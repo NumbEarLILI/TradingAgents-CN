@@ -14,6 +14,7 @@ from app.services.otc_fund.fees import amount_ceiling, is_short_hold
 from app.services.otc_fund.performance import compute_performance, downsample_nav
 from app.services.otc_fund.pricing import estimate_subscription
 from app.services.otc_fund.profile import render_fund_analysis
+from app.services.otc_fund.akshare_client import candidate_report_dates, fetch_akshare_fund_payload
 from app.services.otc_fund.research import PayloadResearchProvider, normalize_fund_payload
 from app.services.otc_fund.service import OtcFundService
 from app.services.otc_fund.config import OtcFundConfig
@@ -303,6 +304,117 @@ def test_akshare_lists_fee_columns_from_the_public_error_and_keeps_zero_rates():
     assert quote.fee_rate == 0
     assert quote.sales_service_fee_rate == pytest.approx(0.003)
     assert quote.redeem_fee_rate == 0
+
+
+def test_profile_text_purchase_floor_and_published_risk_are_kept():
+    payload = {
+        "basic_rows": [
+            {"item": "基金名称", "value": "示例联接C"},
+            {"item": "申购状态", "value": "开放申购"},
+            {"item": "投资目标", "value": "跟踪标的指数"},
+            {"item": "投资策略", "value": "主要投资目标ETF"},
+            {"item": "基金评级", "value": "暂无评级"},
+            {"item": "评级机构", "value": "晨星评级"},
+            {"item": "份额规模", "value": "56.79亿份"},
+            {"item": "成立来分红", "value": "每份累计0.00元（0次）"},
+        ],
+        "nav_rows": [{"净值日期": "2026-12-02", "单位净值": 1.2}],
+        "fee_tables": {
+            "申购与赎回金额": [
+                {"项目": "申购起点", "金额": "10.00元"},
+                {"项目": "定投起点", "金额": "10.00元"},
+            ],
+        },
+        "analysis_rows": [
+            {"周期": "近1年", "年化波动率": 28.5, "年化夏普比率": 0.42, "最大回撤": 33.2},
+        ],
+        "profit_rows": [
+            {"持有时长": "满1年", "盈利概率": 61, "平均收益": 8.2},
+        ],
+        "dividend_rows": [
+            {"年份": "2024年", "权益登记日": "2024-01-16", "每份分红": "每份派现金0.01元"},
+        ],
+        "bond_rows": [
+            {"债券代码": "019547", "债券名称": "16国债19", "占净值比例": 1.2, "季度": "2026年3季度债券投资明细"},
+        ],
+        "peer_rows": [
+            {"业绩类型": "阶段业绩", "周期": "近1年", "周期收益同类排名": "160/3747", "本产品区间收益": 11.03, "本产品最大回撤": 52.88},
+        ],
+    }
+    quote = normalize_fund_payload("008888", payload, source="fixture")
+    assert quote.investment_objective == "跟踪标的指数"
+    assert quote.investment_strategy == "主要投资目标ETF"
+    assert quote.rating == "暂无评级"
+    assert quote.rating_agency == "晨星评级"
+    assert quote.share_scale == "56.79亿份"
+    assert quote.dividend_since_inception.startswith("每份累计")
+    assert quote.min_purchase_amount == 10
+    assert quote.published_risk[0]["volatility_pct"] == pytest.approx(28.5)
+    assert quote.profit_probability[0]["holding_period"] == "满1年"
+    assert quote.dividends[0]["per_share"] == "每份派现金0.01元"
+    assert quote.bond_holdings[0]["name"] == "16国债19"
+    assert quote.peer["rows"][0]["published_return_pct"] == pytest.approx(11.03)
+    report = render_fund_analysis(quote)
+    assert "投资目标: 跟踪标的指数" in report
+    assert "公布的风险指标" in report
+    assert "历史持有盈利概率" in report
+    assert "16国债19" in report
+
+
+def test_recent_quarter_dates_skip_the_unfinished_quarter():
+    assert candidate_report_dates(datetime(2026, 12, 8).date())[:2] == ["20260930", "20260630"]
+
+
+def test_allocation_is_fetched_even_when_stock_holdings_are_empty():
+    class _Allocation:
+        def __init__(self):
+            self.allocation_dates = []
+
+        def fund_individual_basic_info_xq(self, symbol):
+            return [{"item": "基金名称", "value": "示例基金"}]
+
+        def fund_overview_em(self, symbol):
+            return []
+
+        def fund_open_fund_info_em(self, symbol, indicator):
+            if indicator == "单位净值走势":
+                return [{"净值日期": "2026-12-02", "单位净值": 1.0}]
+            return []
+
+        def fund_fee_em(self, symbol, indicator):
+            raise RuntimeError("没有费率栏目，可选的 indicator 有：无")
+
+        def fund_portfolio_hold_em(self, symbol, date):
+            return []
+
+        def fund_individual_detail_hold_xq(self, symbol, date):
+            self.allocation_dates.append(date)
+            if date == "20260930":
+                return [{"资产类型": "其他", "仓位占比": 93.12}]
+            return []
+
+        def fund_portfolio_industry_allocation_em(self, symbol, date):
+            return []
+
+        def fund_portfolio_bond_hold_em(self, symbol, date):
+            return []
+
+        def fund_individual_analysis_xq(self, symbol):
+            return []
+
+        def fund_individual_profit_probability_xq(self, symbol):
+            return []
+
+        def fund_individual_achievement_xq(self, symbol):
+            return []
+
+    client = _Allocation()
+    payload = fetch_akshare_fund_payload("008888", ak=client)
+    assert "20260930" in client.allocation_dates
+    quote = normalize_fund_payload("008888", payload, source="akshare")
+    assert quote.asset_allocation[0]["asset"] == "其他"
+    assert quote.asset_allocation[0]["weight_pct"] == pytest.approx(93.12)
+    assert quote.allocation_as_of == "2026-09-30"
 
 
 def test_empty_akshare_result_still_fails_closed():

@@ -91,7 +91,34 @@ def _operating_kind(text: str) -> Optional[str]:
     return None
 
 
+def min_purchase_from_tables(tables: Dict[str, Any]) -> Optional[float]:
+    """从申购金额表读取申购起点。定投起点不算申购起点。"""
+    from app.services.otc_fund.parse import extract_float
+
+    rows = []
+    if isinstance(tables, dict):
+        rows = tables.get("申购与赎回金额") or []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        cells = [str(value) for value in row.values() if not is_missing(value)]
+        blob = "".join(cells)
+        if not any(token in blob for token in ("申购起点", "首次购买", "最低申购", "起购金额")):
+            continue
+        if "定投" in blob and "申购" not in blob:
+            continue
+        for cell in cells:
+            if any(token in cell for token in ("申购起点", "首次购买", "最低申购", "起购金额", "定投")):
+                continue
+            amount = extract_float(cell)
+            if amount is not None and amount > 0:
+                return amount
+    return None
+
+
 def _consume_table(name: str, rows: List[Dict[str, Any]], picture: Dict[str, Any]) -> None:
+    if "金额" in name and "费率" not in name:
+        return
     purchase = "申购" in name and "赎回" not in name
     redeem = "赎回" in name
     operating = "运作" in name or (not purchase and not redeem)
@@ -238,4 +265,5 @@ def interpret_fees(profile: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str
     _select_redeem(picture)
     _fill_from_profile(profile, picture)
     picture["fee_gaps"] = _gaps(picture)
+    picture["min_purchase_amount"] = min_purchase_from_tables(payload.get("fee_tables") or {})
     return picture
